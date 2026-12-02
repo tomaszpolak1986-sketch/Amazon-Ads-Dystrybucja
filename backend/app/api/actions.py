@@ -187,7 +187,10 @@ def _create_plan(
     # MANUAL zawsze konczy sie od razu zatwierdzeniem albo odrzuceniem
     # w pasku, bo panel nie ma dla niego innej sciezki. SUGGESTION i RULE
     # trafiaja do kolejki swiadomie i maja w niej czekac.
-    szkic = source == "MANUAL"
+    # Wyjatek: nowa kampania. Formularz po policzeniu przenosi do kolejki
+    # i tam ja zatwierdzasz - jako szkic byla w kolejce niewidoczna
+    # i znikala po PLAN_TTL_MINUTES.
+    szkic = source == "MANUAL" and kind != "create_campaign"
     plan = PendingPlan(
         id=str(uuid.uuid4()),
         profile_id=profile_id,

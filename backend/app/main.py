@@ -1381,6 +1381,8 @@ class SuggestionAction(BaseModel):
     kind: str | None = None
     asin: str | None = None
     ad_id: str | None = None
+    # Przejecie frazy: grupa docelowa wybrana recznie (brak = sugerowana).
+    target_ad_group_id: str | None = None
     value: float | None = None
     # Uzasadnienie z panelu sugestii. Wedruje az do kolejki, zeby przy
     # zatwierdzaniu bylo widac, dlaczego ta zmiana w ogole sie tam znalazla -
@@ -1391,6 +1393,12 @@ class SuggestionAction(BaseModel):
 class SuggestionApplyRequest(BaseModel):
     profile_id: int
     actions: list[SuggestionAction]
+
+
+@app.get("/api/harvest/groups")
+def get_harvest_groups(profile_id: int, session: Session = Depends(get_session)):
+    """Grupy manualne SP, do ktorych mozna dodac keyword - do recznego wyboru."""
+    return actions.grupy_dla_keywordow(session, profile_id)
 
 
 @app.post("/api/suggestions/queue")
@@ -1459,6 +1467,7 @@ def post_queue_suggestions(
             "adGroupId": a.ad_group_id,
             "keywordText": a.keyword_text,
             "matchType": a.match_type or "EXACT",
+            **({"targetAdGroupId": a.target_ad_group_id} if a.target_ad_group_id else {}),
             # Stawka przychodzi z sugestii i moze byc recznie poprawiona na
             # ekranie; bez niej keyword dostaje stawke domyslna grupy.
             **({"bid": a.value} if a.value is not None else {}),
@@ -2481,6 +2490,122 @@ def get_rule_runs(rule_id: int, limit: int = Query(30, ge=1, le=200),
 
 class LoginRequest(BaseModel):
     password: str
+
+
+# --- Uwagi zespolu do panelu -------------------------------------------------
+#
+# Skrzynka pomyslow: co zmienic w panelu, jaka funkcje dodac, co nie dziala.
+# Nie dotyka danych z Amazona - to wylacznie notatki ludzi pracujacych w panelu.
+
+class UwagaIn(BaseModel):
+    typ: Literal["ZMIANA", "NOWA_FUNKCJA", "BLAD", "INNE"] = "ZMIANA"
+    ekran: str | None = Field(None, max_length=128)
+    element: str | None = Field(None, max_length=2000)
+    tytul: str = Field(..., min_length=1, max_length=200)
+    opis: str | None = Field(None, max_length=10000)
+    priorytet: Literal["NISKI", "SREDNI", "WYSOKI"] = "SREDNI"
+    autor: str | None = Field(None, max_length=80)
+
+
+class UwagaZmiana(BaseModel):
+    typ: Literal["ZMIANA", "NOWA_FUNKCJA", "BLAD", "INNE"] | None = None
+    ekran: str | None = Field(None, max_length=128)
+    element: str | None = Field(None, max_length=2000)
+    tytul: str | None = Field(None, min_length=1, max_length=200)
+    opis: str | None = Field(None, max_length=10000)
+    priorytet: Literal["NISKI", "SREDNI", "WYSOKI"] | None = None
+    status: Literal["NOWA", "W_TOKU", "ZROBIONE", "ODRZUCONE"] | None = None
+    odpowiedz: str | None = Field(None, max_length=10000)
+
+
+def _uwaga_json(u: Any) -> dict[str, Any]:
+    return {
+        "id": u.id, "typ": u.typ, "ekran": u.ekran, "element": u.element,
+        "tytul": u.tytul, "opis": u.opis, "priorytet": u.priorytet,
+        "autor": u.autor, "status": u.status, "odpowiedz": u.odpowiedz,
+        "glosy": u.glosy or 0,
+        "created_at": iso_utc(u.created_at), "updated_at": iso_utc(u.updated_at),
+    }
+
+
+def _pusty_na_none(v: str | None) -> str | None:
+    v = (v or "").strip()
+    return v or None
+
+
+@app.get("/api/uwagi")
+def get_uwagi(session: Session = Depends(get_session)):
+    """Wszystkie uwagi, najnowsze na gorze. Filtrowanie robi ekran."""
+    from .models import Uwaga
+
+    rows = session.execute(select(Uwaga).order_by(Uwaga.created_at.desc())).scalars().all()
+    return [_uwaga_json(u) for u in rows]
+
+
+@app.post("/api/uwagi")
+def post_uwaga(req: UwagaIn, session: Session = Depends(get_session)):
+    from .models import Uwaga
+
+    tytul = req.tytul.strip()
+    if not tytul:
+        raise HTTPException(422, "Tytuł nie może być pusty")
+    u = Uwaga(
+        typ=req.typ, ekran=_pusty_na_none(req.ekran), element=_pusty_na_none(req.element),
+        tytul=tytul, opis=_pusty_na_none(req.opis), priorytet=req.priorytet,
+        autor=_pusty_na_none(req.autor), status="NOWA", glosy=0,
+    )
+    session.add(u)
+    session.commit()
+    session.refresh(u)
+    return _uwaga_json(u)
+
+
+@app.put("/api/uwagi/{uwaga_id}")
+def put_uwaga(uwaga_id: int, req: UwagaZmiana, session: Session = Depends(get_session)):
+    """Zmiana statusu, odpowiedzi albo tresci. Puste pola zostaja bez zmian."""
+    from .models import Uwaga
+
+    u = session.get(Uwaga, uwaga_id)
+    if u is None:
+        raise HTTPException(404, "Nie ma takiej uwagi")
+    zmiany = req.model_dump(exclude_unset=True)
+    for pole in ("typ", "priorytet", "status"):
+        if zmiany.get(pole):
+            setattr(u, pole, zmiany[pole])
+    if "tytul" in zmiany and (zmiany["tytul"] or "").strip():
+        u.tytul = zmiany["tytul"].strip()
+    for pole in ("ekran", "element", "opis", "odpowiedz"):
+        if pole in zmiany:
+            setattr(u, pole, _pusty_na_none(zmiany[pole]))
+    session.commit()
+    session.refresh(u)
+    return _uwaga_json(u)
+
+
+@app.post("/api/uwagi/{uwaga_id}/glos")
+def post_uwaga_glos(uwaga_id: int, session: Session = Depends(get_session)):
+    """"Tez tego chce" - prosty licznik, zeby bylo widac, co jest wazne dla wielu."""
+    from .models import Uwaga
+
+    u = session.get(Uwaga, uwaga_id)
+    if u is None:
+        raise HTTPException(404, "Nie ma takiej uwagi")
+    u.glosy = (u.glosy or 0) + 1
+    session.commit()
+    session.refresh(u)
+    return _uwaga_json(u)
+
+
+@app.delete("/api/uwagi/{uwaga_id}")
+def delete_uwaga(uwaga_id: int, session: Session = Depends(get_session)):
+    from .models import Uwaga
+
+    u = session.get(Uwaga, uwaga_id)
+    if u is None:
+        raise HTTPException(404, "Nie ma takiej uwagi")
+    session.delete(u)
+    session.commit()
+    return {"deleted": uwaga_id}
 
 
 @app.post("/api/auth/login")

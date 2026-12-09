@@ -20,7 +20,8 @@ import { useCallback, useMemo, useState } from "react";
 import { DataTable } from "@/components/DataTable";
 import { EditableNumber } from "@/components/EditableCell";
 import { Badge, Button, Card, ErrorState, Skeleton } from "@/components/ui";
-import { api, type SuggestionActionType, type SuggestionRow } from "@/lib/api";
+import { api, type HarvestGroup, type SuggestionActionType, type SuggestionRow } from "@/lib/api";
+import { WyborGrupy } from "@/components/WyborGrupy";
 import { useFilters, useRangeParams } from "@/lib/filters";
 import { acosTone, count, money, num, pct } from "@/lib/format";
 import type { DismissedSuggestion } from "@/lib/api";
@@ -96,6 +97,9 @@ export default function SuggestionsPage() {
   // Nadpisania typu dopasowania przy wykluczeniach - osobno od wartosci
   // liczbowych, bo to wybor z listy, a nie liczba do poprawienia.
   const [matchEdits, setMatchEdits] = useState<Map<string, string>>(new Map());
+  // Przejecie frazy: grupa docelowa wybrana recznie zamiast sugerowanej.
+  const [celEdits, setCelEdits] = useState<Map<string, HarvestGroup>>(new Map());
+  const [wyborCelu, setWyborCelu] = useState<SuggestionRow | null>(null);
   // `skipped` niesie pozycje, ktorych nie da sie wykonac, razem z powodem.
   // Powod jest tresciwy ("brak grupy keywordowej reklamujacej te same
   // produkty"), wiec nalezy do komunikatu, a nie do konsoli.
@@ -133,6 +137,19 @@ export default function SuggestionsPage() {
     setPortfolio("");
   }
 
+  // Zmiana filtra (zakladka, kafelek wagi, portfolio) czysci zaznaczenie.
+  // Wczesniej zaznaczenie przezywalo przelaczanie zakladek: pozycje
+  // zaznaczone w jednej zakladce szly do kolejki razem z ta jedna klikneta
+  // w drugiej, choc na ekranie ich juz nie bylo.
+  const filtrKlucz = `${group}|${levelFilter}|${portfolio}`;
+  const [tylkoFraza, setTylkoFraza] = useState<string | null>(null);
+  const [lastFiltr, setLastFiltr] = useState(filtrKlucz);
+  if (lastFiltr !== filtrKlucz) {
+    setTylkoFraza(null);
+    setLastFiltr(filtrKlucz);
+    setSelected(new Set());
+  }
+
   const all = useMemo(() => data?.items ?? [], [data]);
   const threshold = data?.threshold ?? 50;
 
@@ -162,7 +179,20 @@ export default function SuggestionsPage() {
     [levelFilter, portfolio, group],
   );
 
-  const rows = useMemo(() => all.filter((r) => pasuje(r)), [all, pasuje]);
+  // Porownanie jednej frazy proponowanej do przejecia w kilku kampaniach:
+  // klik w etykiete pokazuje tylko te wiersze, niezaleznie od pozostalych
+  // filtrow - inaczej drugi wiersz bywal na innej stronie listy albo ukryty
+  // filtrem portfolio i nie bylo z czego wybierac.
+  const frazaPrzejecia = (r: SuggestionRow) =>
+    r.action?.type === "HARVEST" ? (r.action.keyword_text ?? "").trim().toLowerCase() : null;
+
+  const rows = useMemo(
+    () =>
+      tylkoFraza
+        ? all.filter((r) => frazaPrzejecia(r) === tylkoFraza)
+        : all.filter((r) => pasuje(r)),
+    [all, pasuje, tylkoFraza],
+  );
 
   /**
    * Portfolia posortowane po wydatku, nie alfabetycznie: przy dwudziestu kilku
@@ -199,6 +229,31 @@ export default function SuggestionsPage() {
   }, [all, pasuje]);
 
   const rowKey = (r: SuggestionRow) => `${r.scope}|${r.entity_id}|${r.code}`;
+
+  // Wysylamy i odrzucamy tylko to, co jest zaznaczone I widoczne na liscie.
+  // Licznik na dolnym pasku liczy to samo, wiec "Zaznaczono 1" znaczy 1.
+  const wybrane = rows.filter((r) => selected.has(rowKey(r)));
+
+  /**
+   * Zaznaczenie z regula "jedna fraza = jeden keyword": zaznaczenie wiersza
+   * przejecia odznacza pozostale propozycje tej samej frazy. Przy "zaznacz
+   * wszystkie" zostaje pierwsza z kazdej frazy (lista jest posortowana).
+   */
+  function zmienZaznaczenie(next: Set<string>) {
+    const poKluczu = new Map(all.map((r) => [rowKey(r), r]));
+    const nowe = [...next].filter((k) => !selected.has(k));
+    const wynik = new Set(next);
+    const zajete = new Map<string, string>();
+    // Najpierw swiezo klikniete - one wygrywaja z wczesniejszym wyborem.
+    for (const k of [...nowe, ...[...next].filter((k) => selected.has(k))]) {
+      const r = poKluczu.get(k);
+      const f = r ? frazaPrzejecia(r) : null;
+      if (!f || !r?.harvest_duplicate_of) continue;
+      if (zajete.has(f)) wynik.delete(k);
+      else zajete.set(f, k);
+    }
+    setSelected(wynik);
+  }
 
   const counts = useMemo(() => {
     const widoczne = all.filter((r) => pasuje(r, "level"));
@@ -272,13 +327,18 @@ export default function SuggestionsPage() {
                     przeciwko sobie - czyli robi te samokonkurencje, przed
                     ktora panel ostrzega na innym ekranie. Nie wybieramy za
                     uzytkownika, bo to zalezy od podzialu konta na kampanie. */}
-                {!!r.harvest_duplicate_of && r.harvest_duplicate_of > 1 && (
-                  <div
-                    className="mt-1 inline-flex items-center gap-1 rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-medium text-warn"
-                    title={`Te sama fraze chca przejac takze: ${(r.harvest_duplicate_campaigns ?? []).join(", ")}. Zatwierdz jedna pozycje - przy kilku kampanie zaczna licytowac przeciwko sobie.`}
+                {!!r.harvest_duplicate_of && r.harvest_duplicate_of > 1 && !tylkoFraza && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setTylkoFraza(frazaPrzejecia(r));
+                    }}
+                    className="mt-1 inline-flex items-center gap-1 rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-medium text-warn hover:underline"
+                    title={`Tę samą frazę panel proponuje przejąć z ${r.harvest_duplicate_of} kampanii: ${(r.harvest_duplicate_campaigns ?? []).join(", ")}. Kliknij, żeby zobaczyć je obok siebie i zaznaczyć jedną.`}
                   >
-                    ta sama fraza w {r.harvest_duplicate_of} miejscach - wybierz jedno
-                  </div>
+                    ta sama fraza w {r.harvest_duplicate_of} kampaniach · porównaj
+                  </button>
                 )}
               </div>
             </div>
@@ -306,7 +366,74 @@ export default function SuggestionsPage() {
                   {name || "—"}
                 </span>
               </div>
-              {r.campaign_name && (
+              {r.action?.type === "HARVEST" && r.harvest_target ? (
+                // Przejecie: fraza wychodzi z jednej kampanii i zaklada keyword
+                // w innej. Obie musza byc widoczne przed zatwierdzeniem.
+                <div className="mt-0.5 space-y-0.5 text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-8 shrink-0 text-muted">z:</span>
+                    <Link
+                      href={`/campaigns/${r.campaign_id}`}
+                      className="truncate text-accent hover:underline"
+                      title={`Kampania, w której fraza sprzedaje dziś: ${r.campaign_name ?? ""}`}
+                    >
+                      {r.campaign_name}
+                    </Link>
+                  </div>
+                  {(() => {
+                    const sug = r.harvest_target!;
+                    const cel = celEdits.get(rowKey(r)) ?? sug;
+                    const sugerowana = cel.ad_group_id === sug.ad_group_id;
+                    return (
+                      <>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-8 shrink-0 font-medium text-good">do:</span>
+                          <Link
+                            href={`/campaigns/${cel.campaign_id}`}
+                            className="truncate font-medium text-accent hover:underline"
+                            title={`Nowy keyword trafi do kampanii ${cel.campaign_name}, grupa ${cel.ad_group_name}`}
+                          >
+                            {cel.campaign_name}
+                          </Link>
+                        </div>
+                        <div className="flex items-center gap-1.5 pl-[2.375rem]">
+                          <span className="truncate text-muted" title="Grupa reklam docelowa">
+                            grupa: {cel.ad_group_name}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 pl-[2.375rem]">
+                          {sugerowana ? (
+                            <span
+                              className="rounded bg-good-soft px-1 text-[10px] font-medium text-good"
+                              title={
+                                sug.wspolne_sku
+                                  ? `Sugerowana: ${sug.wspolne_sku} wspólnych produktów ze źródłem frazy, to ${sug.pokrycie_celu}% asortymentu tej grupy.`
+                                  : "Sugerowana przez panel"
+                              }
+                            >
+                              ★ sugerowana{sug.wspolne_sku ? ` · ${sug.wspolne_sku} wspólnych produktów` : ""}
+                            </span>
+                          ) : (
+                            <span className="rounded bg-warn-soft px-1 text-[10px] font-medium text-warn">
+                              wybrana ręcznie
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setWyborCelu(r);
+                            }}
+                            className="text-[10px] text-accent hover:underline"
+                          >
+                            zmień
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              ) : r.campaign_name && (
                 <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
                   <Link
                     href={`/campaigns/${r.campaign_id}`}
@@ -407,7 +534,33 @@ export default function SuggestionsPage() {
                 {money(w.high, currency).replace(/\s*[^\d.,\s-]+$/, "")})
               </span>
             ) : null;
+          const dopasowanie =
+            a.type === "HARVEST" ? (matchEdits.get(key) ?? a.match_type ?? "EXACT") : null;
           return (
+            <div className="flex flex-col items-end gap-1">
+            {dopasowanie && (
+              <div
+                className="inline-flex rounded-md border border-border bg-bg p-0.5"
+                title="Exact: keyword łapie tylko tę dokładną frazę. Phrase: łapie też dłuższe zapytania, które ją zawierają."
+              >
+                {(["EXACT", "PHRASE"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMatchEdits((x) => new Map(x).set(key, m));
+                    }}
+                    className={clsx(
+                      "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                      dopasowanie === m ? "bg-accent text-white" : "text-muted hover:text-text",
+                    )}
+                  >
+                    {m === "EXACT" ? "Exact" : "Phrase"}
+                  </button>
+                ))}
+              </div>
+            )}
             <span className="inline-flex items-center justify-end gap-1 text-xs">
               {nowy ? (
                 // Sam znak zamiast "Nowy keyword za" - nazwa akcji jest juz
@@ -438,6 +591,7 @@ export default function SuggestionsPage() {
               />
                           {widelki}
             </span>
+            </div>
           );
         },
       },
@@ -459,6 +613,13 @@ export default function SuggestionsPage() {
         header: "Zam.",
         meta: { align: "right" },
         cell: (c: any) => num(c.getValue()),
+      },
+      {
+        accessorKey: "sales",
+        header: "Sprzedaż",
+        meta: { align: "right" },
+        sortUndefined: "last",
+        cell: (c: any) => money(c.getValue(), currency),
       },
       {
         accessorKey: "cost",
@@ -515,13 +676,12 @@ export default function SuggestionsPage() {
         cell: (c: any) => <span className="text-muted">{pct(c.getValue(), 2)}</span>,
       },
     ],
-    [currency, edits, matchEdits, portfolio],
+    [currency, edits, matchEdits, celEdits, portfolio],
   );
 
   async function dismissSelected(days: number | null) {
     if (!profileId) return;
-    const items = all
-      .filter((r) => selected.has(rowKey(r)))
+    const items = wybrane
       .map((r) => ({
         scope: r.scope,
         entity_id: r.entity_id,
@@ -563,12 +723,13 @@ export default function SuggestionsPage() {
 
   async function queueSelected() {
     if (!profileId) return;
-    const actions = all
-      .filter((r) => selected.has(rowKey(r)) && r.action)
+    const actions = wybrane
+      .filter((r) => r.action)
       .map((r) => {
         const key = rowKey(r);
         const edited = edits.get(key);
         const match = matchEdits.get(key);
+        const cel = celEdits.get(key);
         // Recznie poprawiona wartosc i typ dopasowania maja pierwszenstwo
         // nad wyliczonymi. Powod dokladamy tutaj, bo w kolejce zostaje sam
         // identyfikator - a z niego nie da sie poznac, o co szlo. Kampanie
@@ -578,6 +739,7 @@ export default function SuggestionsPage() {
           reason: r.title,
           ...(edited !== undefined ? { value: edited } : {}),
           ...(match !== undefined ? { match_type: match } : {}),
+          ...(cel ? { target_ad_group_id: cel.ad_group_id } : {}),
         };
       });
     if (!actions.length) return;
@@ -815,6 +977,18 @@ export default function SuggestionsPage() {
           </div>
         }
       >
+        {tylkoFraza && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-warn-soft px-4 py-2 text-xs text-text">
+            <span>
+              Fraza <b>„{tylkoFraza}”</b> — panel proponuje ją przejąć z {rows.length} kampanii. Porównaj
+              wiersze (ACOS, zamówienia, kampania docelowa „do:”) i zaznacz <b>jeden</b>. Zaznaczenie
+              jednego odznacza pozostałe.
+            </span>
+            <Button size="sm" variant="ghost" onClick={() => setTylkoFraza(null)}>
+              Pokaż wszystkie sugestie
+            </Button>
+          </div>
+        )}
         {loading && !data ? (
           <Skeleton rows={12} />
         ) : (
@@ -823,7 +997,7 @@ export default function SuggestionsPage() {
             columns={columns}
             getRowId={rowKey}
             selected={selected}
-            onSelectedChange={setSelected}
+            onSelectedChange={zmienZaznaczenie}
             initialSort={[{ id: "cost", desc: true }]}
             emptyLabel="Brak sugestii w tym okresie"
             emptyHint="To dobra wiadomość — albo za mało danych, żeby cokolwiek stwierdzić. Poszerz zakres dat."
@@ -882,11 +1056,11 @@ export default function SuggestionsPage() {
         </div>
       )}
 
-      {selected.size > 0 && (
+      {wybrane.length > 0 && (
         <div className="sticky bottom-4 z-30">
           <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3 rounded-xl border border-border bg-surface p-3 shadow-lg">
             <span className="text-sm font-medium">
-              Zaznaczono <span className="tnum">{selected.size}</span>
+              Zaznaczono <span className="tnum">{wybrane.length}</span>
             </span>
             {blocked ? (
               <span className="text-xs text-warn">
@@ -947,6 +1121,27 @@ export default function SuggestionsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {wyborCelu && wyborCelu.harvest_target && profileId && (
+        <WyborGrupy
+          profileId={profileId}
+          fraza={wyborCelu.action?.keyword_text ?? wyborCelu.entity_name ?? ""}
+          zrodlo={wyborCelu.campaign_name ?? ""}
+          sugerowane={wyborCelu.harvest_target.opcje ?? [wyborCelu.harvest_target]}
+          wybrana={(celEdits.get(rowKey(wyborCelu)) ?? wyborCelu.harvest_target).ad_group_id}
+          onWybor={(g) => {
+            const key = rowKey(wyborCelu);
+            setCelEdits((m) => {
+              const next = new Map(m);
+              if (g.ad_group_id === wyborCelu.harvest_target!.ad_group_id) next.delete(key);
+              else next.set(key, g);
+              return next;
+            });
+            setWyborCelu(null);
+          }}
+          onZamknij={() => setWyborCelu(null)}
+        />
       )}
     </div>
   );

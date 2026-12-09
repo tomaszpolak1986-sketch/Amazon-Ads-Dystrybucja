@@ -105,14 +105,10 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-4">
+      {/* Stan danych i kolejki na samej gorze, pod nim kafle wskaznikow. */}
       <HomeStatus status={status.data} currency={currency} />
 
-      {/* Zaraz pod stanem danych, PRZED wykresami - bo to jedyna sekcja,
-          ktora mowi, co zrobic, a nie jak bylo. */}
-      <Today data={dzisiaj.data} loading={dzisiaj.loading} currency={currency} />
-
-      <WhereToScale data={skala.data} loading={skala.loading} currency={currency} />
-
+      {/* Kafle wskaznikow. */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 2xl:grid-cols-8">
         {overview.loading && !totals ? (
           Array.from({ length: 10 }).map((_, i) => (
@@ -178,6 +174,8 @@ export default function OverviewPage() {
         )}
       </div>
 
+      <WhereToScale data={skala.data} loading={skala.loading} currency={currency} />
+
       <Card
         title="Wydatek, sprzedaż i ACOS"
         subtitle={
@@ -192,6 +190,9 @@ export default function OverviewPage() {
           <TrendChart data={overview.data?.timeseries ?? []} currency={currency} />
         )}
       </Card>
+
+      {/* Pod wykresem: najpierw liczby i trend, potem co z tym zrobic. */}
+      <Today data={dzisiaj.data} loading={dzisiaj.loading} currency={currency} />
 
       <Scorecard data={skutecznosc.data} loading={skutecznosc.loading} />
 

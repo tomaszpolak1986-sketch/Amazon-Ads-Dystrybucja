@@ -77,6 +77,8 @@ _BEZ_ZMIAN = (
     "/api/auth/", "/api/ustawienia/admin/odblokuj", "/api/ustawienia/admin/zablokuj",
     "/api/ustawienia/amazon/ads/test", "/api/ustawienia/amazon/sp/test",
     "/api/total-sales/preview", "/api/sync/",
+    # Uwagi zespolu do panelu - osobna skrzynka, nie dotyka danych ekranow.
+    "/api/uwagi",
 )
 
 

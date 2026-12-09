@@ -25,6 +25,8 @@ export type SuggestionActionType =
   | "PAUSE_PRODUCT";
 
 export interface SuggestionAction {
+  /** Przejecie frazy: grupa docelowa wybrana recznie. */
+  target_ad_group_id?: string;
   type: SuggestionActionType;
   asin?: string | null;
   ad_id?: string | null;
@@ -82,6 +84,21 @@ export interface SuggestionRow {
   harvest_duplicate_of?: number | null;
   /** Nazwy kampanii, ktore chca te sama fraze. */
   harvest_duplicate_campaigns?: string[] | null;
+  /** Przejecie frazy: grupa, do ktorej trafi nowy keyword. */
+  harvest_target?: (HarvestGroup & { opcje?: HarvestGroup[] }) | null;
+}
+
+/** Grupa reklam, do ktorej mozna dodac przejmowany keyword. */
+export interface HarvestGroup {
+  campaign_id: string;
+  campaign_name: string;
+  ad_group_id: string;
+  ad_group_name: string;
+  keywords?: number | null;
+  /** Ile produktow wspolnych ze zrodlem frazy (tylko w sugerowanych). */
+  wspolne_sku?: number | null;
+  /** Jaka czesc asortymentu grupy to produkty ze zrodla, w %. */
+  pokrycie_celu?: number | null;
 }
 
 export interface OffAmazonRow {
@@ -1373,8 +1390,40 @@ export const api = {
   ) => apiPost<{ dismissed: number; until: string | null }>("/api/suggestions/dismiss", { profile_id, items, days }),
   dismissedSuggestions: (profile_id?: number | null) =>
     apiGet<DismissedSuggestion[]>("/api/suggestions/dismissed", { profile_id: profile_id ?? undefined }),
+  harvestGroups: (profile_id: number) =>
+    apiGet<HarvestGroup[]>("/api/harvest/groups", { profile_id }),
   restoreSuggestion: (id: number) => apiDelete<{ restored: number }>(`/api/suggestions/dismissed/${id}`),
+  /** Uwagi zespolu do panelu: co zmienic, co dodac, co nie dziala. */
+  uwagi: () => apiGet<Uwaga[]>("/api/uwagi"),
+  dodajUwage: (body: UwagaNowa) => apiPost<Uwaga>("/api/uwagi", body),
+  zmienUwage: (id: number, body: Partial<UwagaNowa> & { status?: UwagaStatus; odpowiedz?: string | null }) =>
+    apiPut<Uwaga>(`/api/uwagi/${id}`, body),
+  glosujUwage: (id: number) => apiPost<Uwaga>(`/api/uwagi/${id}/glos`, {}),
+  usunUwage: (id: number) => apiDelete<{ deleted: number }>(`/api/uwagi/${id}`),
 };
+
+export type UwagaTyp = "ZMIANA" | "NOWA_FUNKCJA" | "BLAD" | "INNE";
+export type UwagaPriorytet = "NISKI" | "SREDNI" | "WYSOKI";
+export type UwagaStatus = "NOWA" | "W_TOKU" | "ZROBIONE" | "ODRZUCONE";
+
+export interface UwagaNowa {
+  typ: UwagaTyp;
+  ekran: string | null;
+  element: string | null;
+  tytul: string;
+  opis: string | null;
+  priorytet: UwagaPriorytet;
+  autor: string | null;
+}
+
+export interface Uwaga extends UwagaNowa {
+  id: number;
+  status: UwagaStatus;
+  odpowiedz: string | null;
+  glosy: number;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface BrandRow {
   brand_id: string;

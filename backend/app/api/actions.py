@@ -1056,7 +1056,8 @@ MIN_WSPOLNYCH_SKU = 8
 
 def _wybierz_grupe_docelowa(
     kandydaci: list[dict[str, Any]], skus_zrodla: set[str], portfel_zrodla: Any,
-) -> dict[str, Any] | None:
+    _wszystkie: bool = False,
+) -> Any:
     """Grupa manualna reklamujaca te same produkty co zrodlo frazy.
 
     Zgodnosc produktowa jest warunkiem, nie preferencja. Przejeta fraza ma
@@ -1076,7 +1077,7 @@ def _wybierz_grupe_docelowa(
     "nie ma dokad", niz zaproponowac przypadkowe miejsce.
     """
     if not kandydaci:
-        return None
+        return [] if _wszystkie else None
 
     punktowane = []
     for k in kandydaci:
@@ -1097,21 +1098,45 @@ def _wybierz_grupe_docelowa(
         ))
 
     if not punktowane:
-        return None
+        return None if not _wszystkie else []
     # Najpierw jak bardzo cel jest "o tym samym", potem to samo portfolio,
     # dalej liczba wspolnych produktow, na koncu grupa bardziej rozbudowana -
     # czyli taka, ktora juz udowodnila, ze zyje.
     punktowane.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
-    najlepszy = punktowane[0]
+    wynik = [
+        {**p[4], "wspolne_sku": p[2], "pokrycie_celu": round(p[0] * 100)}
+        for p in punktowane
+    ]
+    return wynik if _wszystkie else wynik[0]
+
+
+def ranking_grup_docelowych(
+    kandydaci: list[dict[str, Any]], skus_zrodla: set[str], portfel_zrodla: Any,
+) -> list[dict[str, Any]]:
+    """Wszystkie grupy spelniajace warunek produktowy, najlepsza pierwsza."""
+    return _wybierz_grupe_docelowa(kandydaci, skus_zrodla, portfel_zrodla, _wszystkie=True)
+
+
+def _cel_json(cel: dict[str, Any]) -> dict[str, Any]:
     return {
-        **najlepszy[4],
-        "wspolne_sku": najlepszy[2],
-        "pokrycie_celu": round(najlepszy[0] * 100),
+        "campaign_id": cel["campaign_id"], "campaign_name": cel["campaign_name"],
+        "ad_group_id": cel["ad_group_id"], "ad_group_name": cel["ad_group_name"],
+        "keywords": cel.get("keywords"),
+        "wspolne_sku": cel.get("wspolne_sku"),
+        "pokrycie_celu": cel.get("pokrycie_celu"),
     }
+
+
+def grupy_dla_keywordow(session: Session, profile_id: int) -> list[dict[str, Any]]:
+    """Wszystkie grupy, do ktorych mozna recznie wskazac przejmowana fraze."""
+    out = [_cel_json(k) for k in _grupy_przyjmujace_keywordy(session, profile_id)]
+    out.sort(key=lambda c: ((c["campaign_name"] or "").lower(), (c["ad_group_name"] or "").lower()))
+    return out
 
 
 def przejecia_niewykonalne(
     session: Session, profile_id: int, akcje: list[dict[str, Any]],
+    cele: dict[int, dict[str, Any]] | None = None,
 ) -> dict[int, str]:
     """Indeks akcji HARVEST -> powod, dla ktorego `plan_harvest` ja odrzuci.
 
@@ -1153,14 +1178,20 @@ def przejecia_niewykonalne(
         if powod:
             out[i] = powod
             continue
-        cel = _wybierz_grupe_docelowa(
+        ranking = ranking_grup_docelowych(
             kandydaci, skus.get(str(a.get("ad_group_id")), set()),
             portfele.get(str(a.get("campaign_id"))),
         )
+        cel = ranking[0] if ranking else None
         if cel is None:
             out[i] = ("brak grupy keywordowej reklamującej te same produkty - "
                       "załóż kampanię ścisłą na ten asortyment")
             continue
+        if cele is not None:
+            # Dokad fraza trafi - ta sama grupa, ktora wybierze `plan_harvest`.
+            # Pierwsza = sugerowana; reszta to inne grupy z tymi samymi
+            # produktami, do wyboru recznie.
+            cele[i] = {**_cel_json(cel), "opcje": [_cel_json(c) for c in ranking[:8]]}
         if (cel["ad_group_id"], tekst.lower(), (a.get("match_type") or "EXACT").upper()) in istniejace:
             out[i] = f"ten keyword już istnieje w grupie {cel['ad_group_name']} ({cel['campaign_name']})"
     return out
@@ -1255,11 +1286,24 @@ def plan_harvest(
             continue
 
         zrodlo_grupa = str(it.get("adGroupId") or "")
-        cel = _wybierz_grupe_docelowa(
-            kandydaci,
-            skus_zrodel.get(zrodlo_grupa, set()),
-            portfele.get(str(it.get("campaignId"))),
-        )
+        wskazana = str(it.get("targetAdGroupId") or "")
+        if wskazana:
+            # Grupa wybrana recznie na ekranie sugestii. Musi nadal przyjmowac
+            # keywordy - inaczej Amazon odrzuci pozycje przy zatwierdzaniu.
+            cel = next((k for k in kandydaci if k["ad_group_id"] == wskazana), None)
+            if cel is None:
+                skipped.append({
+                    "keyword": tekst,
+                    "reason": "Wybrana grupa nie przyjmuje keywordów (wstrzymana, "
+                              "automatyczna albo produktowa) - wybierz inną.",
+                })
+                continue
+        else:
+            cel = _wybierz_grupe_docelowa(
+                kandydaci,
+                skus_zrodel.get(zrodlo_grupa, set()),
+                portfele.get(str(it.get("campaignId"))),
+            )
         if cel is None:
             skipped.append({
                 "keyword": tekst,

@@ -682,3 +682,28 @@ class FulfillmentDaily(Base):
     __table_args__ = (
         UniqueConstraint("date", "profile_id", "channel", name="uq_fulfillment_daily"),
     )
+
+
+class Uwaga(Base):
+    """Uwaga zespolu do samego panelu: co zmienic, co dodac, co nie dziala.
+
+    Nie dotyczy danych z Amazona ani kont reklamowych - to skrzynka pomyslow
+    dla osob, ktore na co dzien pracuja w panelu. `ekran` to adres ekranu
+    (np. /suggestions), `element` - opis miejsca wskazanego na ekranie.
+    """
+
+    __tablename__ = "uwagi"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    typ: Mapped[str] = mapped_column(String(16), default="ZMIANA")
+    ekran: Mapped[str | None] = mapped_column(String(128))
+    element: Mapped[str | None] = mapped_column(Text)
+    tytul: Mapped[str] = mapped_column(String(200))
+    opis: Mapped[str | None] = mapped_column(Text)
+    priorytet: Mapped[str] = mapped_column(String(8), default="SREDNI")
+    autor: Mapped[str | None] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(16), default="NOWA", index=True)
+    odpowiedz: Mapped[str | None] = mapped_column(Text)
+    glosy: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

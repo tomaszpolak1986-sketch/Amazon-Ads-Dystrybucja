@@ -11,6 +11,7 @@ import {
   Ban,
   MapPin,
   Lightbulb,
+  MessageSquareText,
   LogOut,
   Sparkles,
   ShieldCheck,
@@ -32,6 +33,8 @@ import { api } from "@/lib/api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RANGE_PRESETS, useFilters } from "@/lib/filters";
 import { Button } from "./ui";
+import { ZglosUwage } from "./Uwagi";
+import { Objasnienia } from "./Objasnienia";
 
 const NAV = [
   { href: "/", label: "Przegląd", icon: LayoutDashboard },
@@ -49,6 +52,7 @@ const NAV = [
   { href: "/total-sales", label: "Sprzedaż całkowita", icon: Wallet },
   { href: "/changes", label: "Historia zmian", icon: History },
   { href: "/suggestions", label: "Sugestie", icon: Sparkles },
+  { href: "/uwagi", label: "Uwagi", icon: MessageSquareText },
   { href: "/ustawienia", label: "Ustawienia", icon: Settings },
 ] as const;
 
@@ -404,12 +408,14 @@ export function Shell({ children }: { children: ReactNode }) {
           <MarketPicker />
           <RangePicker />
           <div className="ml-auto flex items-center gap-2">
+            <ZglosUwage />
             <SyncButton />
             <ThemeToggle />
             <LogoutButton />
           </div>
         </header>
         <main className="min-w-0 flex-1 p-4">{children}</main>
+        <Objasnienia />
       </div>
     </div>
   );

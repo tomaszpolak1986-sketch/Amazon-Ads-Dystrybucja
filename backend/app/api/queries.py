@@ -1804,9 +1804,13 @@ def all_suggestions(
         # Przejecie bez miejsca docelowego zostaje jako informacja z powodem -
         # bez akcji, ktora po kliknieciu i tak nic by nie zrobila.
         przejecia = [r for r in out if (r.get("action") or {}).get("type") == "HARVEST"]
-        for i, powod in actions_mod.przejecia_niewykonalne(
-            session, profile_id, [r["action"] for r in przejecia]
-        ).items():
+        cele: dict[int, dict[str, Any]] = {}
+        niewykonalne = actions_mod.przejecia_niewykonalne(
+            session, profile_id, [r["action"] for r in przejecia], cele
+        )
+        for i, cel in cele.items():
+            przejecia[i]["harvest_target"] = cel
+        for i, powod in niewykonalne.items():
             r = przejecia[i]
             r["action"] = None
             r["detail"] = f"{r.get('detail') or ''} Nie da się tego teraz wykonać: {powod}.".strip()

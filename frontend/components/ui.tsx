@@ -54,7 +54,7 @@ export function KpiCard({
   return (
     <div className="rounded-xl border border-border bg-surface px-4 py-3">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted">{label}</span>
+        <span data-objasnij={label} className="cursor-help text-xs font-medium uppercase tracking-wide text-muted">{label}</span>
         {delta !== undefined && (
           <span className={clsx("tnum text-xs font-semibold", deltaTone(delta, lowerIsBetter))}>
             {deltaLabel(delta)}

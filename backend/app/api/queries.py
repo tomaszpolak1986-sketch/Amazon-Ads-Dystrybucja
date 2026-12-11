@@ -1964,19 +1964,61 @@ def _tylko_aktywne(session: Session, rows: list[dict[str, Any]]) -> list[dict[st
     Brak obiektu w bazie (np. nowy, przed synchronizacja) to nie powod do
     ukrywania - odsiewamy tylko to, o czym wiemy, ze nie jest ENABLED.
     """
-    kampanie, grupy, obiekty, reklamy = set(), set(), set(), set()
+    # Wstrzymana moze byc sama pozycja, ale tez jej grupa albo kampania.
+    # Akcje PAUSE_TARGET / SET_BID / PAUSE_PRODUCT nie niosa identyfikatorow
+    # rodzicow, wiec wczesniej keyword czy produkt we wstrzymanej kampanii
+    # przechodzil filtr i panel proponowal wstrzymanie czegos, co i tak nie
+    # dziala (zgloszenie 11.12.2026). Rodzicow bierzemy z samego obiektu.
+    obiekty, reklamy = set(), set()
     for r in rows:
         a = r.get("action") or {}
         if not a or a.get("type") == "HARVEST":
             continue
-        if a.get("campaign_id"):
-            kampanie.add(str(a["campaign_id"]))
-        if a.get("ad_group_id"):
-            grupy.add(str(a["ad_group_id"]))
         if a.get("type") in ("PAUSE_TARGET", "SET_BID") and a.get("target_id"):
             obiekty.add(str(a["target_id"]))
         if a.get("type") == "PAUSE_PRODUCT" and a.get("ad_id"):
             reklamy.add(str(a["ad_id"]))
+
+    def stany(model, kolumna, ids):
+        """id -> (stan, kampania, grupa)"""
+        wynik: dict[str, tuple[str | None, str, str]] = {}
+        lista = list(ids)
+        for i in range(0, len(lista), 5000):
+            for x, st, cid, gid in session.execute(
+                select(kolumna, model.state, model.campaign_id, model.ad_group_id)
+                .where(kolumna.in_(lista[i:i + 5000]))
+            ).all():
+                wynik[str(x)] = (st, str(cid or ""), str(gid or ""))
+        return wynik
+
+    st_o = {**stany(Target, Target.target_id, obiekty), **stany(Keyword, Keyword.keyword_id, obiekty)}
+    st_r = stany(ProductAd, ProductAd.ad_id, reklamy)
+
+    def rodzice(r: dict[str, Any]) -> tuple[set[str], set[str], str | None]:
+        a = r.get("action") or {}
+        k = {str(x) for x in (a.get("campaign_id"), r.get("campaign_id")) if x}
+        g = {str(x) for x in (a.get("ad_group_id"), r.get("ad_group_id")) if x}
+        stan = None
+        if a.get("type") in ("PAUSE_TARGET", "SET_BID") and str(a.get("target_id") or "") in st_o:
+            stan, cid, gid = st_o[str(a["target_id"])]
+        elif a.get("type") == "PAUSE_PRODUCT" and str(a.get("ad_id") or "") in st_r:
+            stan, cid, gid = st_r[str(a["ad_id"])]
+        else:
+            cid = gid = ""
+        if cid:
+            k.add(cid)
+        if gid:
+            g.add(gid)
+        return k, g, stan
+
+    kampanie, grupy = set(), set()
+    for r in rows:
+        a = r.get("action") or {}
+        if not a or a.get("type") == "HARVEST":
+            continue
+        k, g, _ = rodzice(r)
+        kampanie |= k
+        grupy |= g
 
     def nieaktywne(model, kolumna, ids):
         if not ids:
@@ -1994,23 +2036,14 @@ def _tylko_aktywne(session: Session, rows: list[dict[str, Any]]) -> list[dict[st
 
     stop_k = nieaktywne(Campaign, Campaign.campaign_id, kampanie)
     stop_g = nieaktywne(AdGroup, AdGroup.ad_group_id, grupy)
-    stop_o = (nieaktywne(Keyword, Keyword.keyword_id, obiekty)
-              | nieaktywne(Target, Target.target_id, obiekty))
-    stop_r = nieaktywne(ProductAd, ProductAd.ad_id, reklamy)
-    if not (stop_k or stop_g or stop_o or stop_r):
-        return rows
 
     out = []
     for r in rows:
         a = r.get("action") or {}
-        if a and a.get("type") != "HARVEST" and (
-            str(a.get("campaign_id") or "") in stop_k
-            or str(a.get("ad_group_id") or "") in stop_g
-            or (a.get("type") in ("PAUSE_TARGET", "SET_BID")
-                and str(a.get("target_id") or "") in stop_o)
-            or (a.get("type") == "PAUSE_PRODUCT" and str(a.get("ad_id") or "") in stop_r)
-        ):
-            continue
+        if a and a.get("type") != "HARVEST":
+            k, g, stan = rodzice(r)
+            if (k & stop_k) or (g & stop_g) or (stan and stan != "ENABLED"):
+                continue
         out.append(r)
     return out
 

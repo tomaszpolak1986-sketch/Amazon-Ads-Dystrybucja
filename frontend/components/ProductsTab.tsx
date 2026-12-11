@@ -31,6 +31,7 @@ export function ProductsTab({
   onDoDodaniaChange,
   profileId,
   onPlan,
+  highlight,
 }: {
   rows: ProductAdRow[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -44,6 +45,7 @@ export function ProductsTab({
   onDoDodaniaChange: (kody: string[]) => void;
   profileId: number | null;
   onPlan: (adGroupId: string, skus: string[], asins: string[]) => void;
+  highlight?: string | null;
 }) {
   // Grupa domyslna: pierwsza z listy, zeby nie wymagac wyboru przy jednej grupie
   const grupaId = grupaDocelowa || grupy[0]?.ad_group_id || "";
@@ -68,6 +70,7 @@ export function ProductsTab({
         data={rows}
         columns={columns}
         getRowId={(r) => r.ad_id}
+        highlight={highlight}
         initialSort={[{ id: "cost", desc: true }]}
         selected={selected}
         onSelectedChange={onSelectedChange}

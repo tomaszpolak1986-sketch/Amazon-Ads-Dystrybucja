@@ -79,6 +79,32 @@ const PLACEMENT_LABEL: Record<string, string> = {
   SITE_AMAZON_BUSINESS: "Amazon Business (B2B)",
 };
 
+/** Domena Amazona dla rynku - do linku na karte produktu. */
+const DOMENA: Record<string, string> = {
+  DE: "amazon.de", FR: "amazon.fr", IT: "amazon.it", ES: "amazon.es", NL: "amazon.nl",
+  BE: "amazon.com.be", PL: "amazon.pl", SE: "amazon.se", UK: "amazon.co.uk", GB: "amazon.co.uk",
+  IE: "amazon.ie", US: "amazon.com", TR: "amazon.com.tr",
+};
+
+/** Gdzie w kampanii lezy obiekt sugestii: zakladka i wiersz do podswietlenia. */
+function gdzieWKampanii(r: SuggestionRow): string | null {
+  if (!r.campaign_id) return null;
+  const baza = `/campaigns/${r.campaign_id}`;
+  const ostatni = (id: string) => id.split("|").pop() ?? id;
+  switch (r.scope) {
+    case "PRODUCT":
+      return `${baza}?tab=products&pokaz=${encodeURIComponent(r.entity_id)}`;
+    case "TARGET":
+      return `${baza}?tab=targeting&pokaz=${encodeURIComponent(r.entity_id)}`;
+    case "SEARCH_TERM":
+      return `${baza}?tab=terms&pokaz=${encodeURIComponent(ostatni(r.entity_id))}`;
+    case "PLACEMENT":
+      return `${baza}?tab=placements&pokaz=${encodeURIComponent(ostatni(r.entity_id))}`;
+    default:
+      return baza;
+  }
+}
+
 export default function SuggestionsPage() {
   const params = useRangeParams();
   const { currency, profileId, revision, bump } = useFilters();
@@ -366,6 +392,48 @@ export default function SuggestionsPage() {
                   {name || "—"}
                 </span>
               </div>
+              {r.scope === "PRODUCT" && (
+                // Sam SKU nic nie mowi - zdjecie i tytul od razu pokazuja,
+                // o ktory produkt chodzi, a ASIN prowadzi na jego karte.
+                <div className="mt-1 flex items-center gap-2">
+                  {r.catalog?.image ? (
+                    <a
+                      href={r.catalog.image_full ?? r.catalog.image}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="shrink-0"
+                      title="Powiększ zdjęcie"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={r.catalog.image}
+                        alt=""
+                        className="size-10 rounded border border-border bg-white object-contain"
+                      />
+                    </a>
+                  ) : null}
+                  <div className="min-w-0 text-[11px]">
+                    {r.catalog?.title && (
+                      <div className="line-clamp-2 text-muted" title={r.catalog.title}>
+                        {r.catalog.title}
+                      </div>
+                    )}
+                    {r.asin && (
+                      <a
+                        href={`https://www.${DOMENA[(r.country ?? "").toUpperCase()] ?? "amazon.de"}/dp/${r.asin}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-mono text-accent hover:underline"
+                        title="Otwórz kartę produktu na Amazonie"
+                      >
+                        {r.asin} ↗
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
               {r.action?.type === "HARVEST" && r.harvest_target ? (
                 // Przejecie: fraza wychodzi z jednej kampanii i zaklada keyword
                 // w innej. Obie musza byc widoczne przed zatwierdzeniem.
@@ -436,11 +504,21 @@ export default function SuggestionsPage() {
               ) : r.campaign_name && (
                 <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
                   <Link
-                    href={`/campaigns/${r.campaign_id}`}
+                    href={gdzieWKampanii(r) ?? `/campaigns/${r.campaign_id}`}
                     className="truncate text-accent hover:underline"
+                    title="Otwórz kampanię w miejscu, którego dotyczy zmiana"
                   >
                     {r.campaign_name}
                   </Link>
+                  {r.scope !== "CAMPAIGN" && (
+                    <Link
+                      href={gdzieWKampanii(r) ?? `/campaigns/${r.campaign_id}`}
+                      className="shrink-0 rounded bg-accent-soft px-1 text-[10px] font-medium text-accent hover:underline"
+                      title="Kampania otworzy się na właściwej zakładce, a ten wiersz będzie podświetlony na górze"
+                    >
+                      pokaż w kampanii →
+                    </Link>
+                  )}
                   {/* Portfolio pokazujemy tylko przy widoku zbiorczym - przy
                       wybranym i tak jest w naglowku, a tu zabieraloby miejsce. */}
                   {!portfolio && r.portfolio_id !== 0 && (

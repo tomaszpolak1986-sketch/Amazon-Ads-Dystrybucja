@@ -1745,6 +1745,8 @@ def all_suggestions(
                     "acos_own": row.get("acos_own"),
                     "halo_share": row.get("halo_share"),
                     "sales_own": row.get("sales_own"),
+                    # Produkt: ASIN do miniatury i linku do karty na Amazonie
+                    **({"asin": row.get("asin")} if scope == "PRODUCT" else {}),
                     **sug,
                 })
                 out[-1]["impact"] = _waga_pieniezna(
@@ -1759,6 +1761,8 @@ def all_suggestions(
     frazy = sk["frazy"]
     collect(frazy, "SEARCH_TERM", "search_term", "search_term")
     collect(sk["produkty"], "PRODUCT", "ad_id", "sku")
+    # Sam SKU nie mowi, co to za produkt - dokladamy tytul i miniature.
+    _attach_catalog(session, profile_id, [r for r in out if r["scope"] == "PRODUCT"])
     out.extend(_sugestie_budzetowe(session, profile_id, start, end, portfolio_id, dni_okna))
 
     # W obrebie poziomu ustawiamy po PIENIADZACH, nie po koszcie: obnizka na

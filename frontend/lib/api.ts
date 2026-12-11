@@ -50,6 +50,9 @@ export interface SuggestionRow {
   impact?: number | null;
   scope: "CAMPAIGN" | "TARGET" | "PLACEMENT" | "SEARCH_TERM" | "PRODUCT";
   entity_id: string;
+  /** Tylko produkt: ASIN i dane z katalogu (tytul, miniatura). */
+  asin?: string | null;
+  catalog?: { title: string | null; image: string | null; image_full?: string | null } | null;
   entity_name: string | null;
   campaign_id: string | null;
   campaign_name: string | null;

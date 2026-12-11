@@ -50,12 +50,15 @@ interface DataTableProps<T extends Record<string, any>> {
   maxHeight?: string;
   /** Klikniecie wiersza. Klikniecie w checkbox lub link nie wywoluje akcji. */
   onRowClick?: (row: T) => void;
+  /** Wiersz wskazany z innego ekranu (np. link z Sugestii): na gorze, podswietlony. */
+  highlight?: string | null;
 }
 
 export function DataTable<T extends Record<string, any>>({
   data,
   columns,
   getRowId,
+  highlight,
   initialSort,
   selected,
   onSelectedChange,
@@ -79,7 +82,15 @@ export function DataTable<T extends Record<string, any>>({
   // (wykluczenia: 20 000). Sortowanie i "zaznacz wszystkie" dzialaja na
   // calosci - rysujemy tylko poczatek, reszta na zadanie.
   const [limit, setLimit] = useState(KROK);
-  const allRows = table.getRowModel().rows;
+  const posortowane = table.getRowModel().rows;
+  // Wskazany wiersz idzie na sama gore - inaczej przy dlugiej liscie bylby
+  // poza narysowanym poczatkiem i nie byloby go widac.
+  const allRows = useMemo(() => {
+    if (!highlight) return posortowane;
+    const i = posortowane.findIndex((r) => getRowId(r.original as T) === highlight);
+    if (i <= 0) return posortowane;
+    return [posortowane[i], ...posortowane.slice(0, i), ...posortowane.slice(i + 1)];
+  }, [posortowane, highlight, getRowId]);
   const rows = allRows.length > limit ? allRows.slice(0, limit) : allRows;
 
   const allIds = useMemo(() => data.map(getRowId), [data, getRowId]);
@@ -180,9 +191,16 @@ export function DataTable<T extends Record<string, any>>({
                       }
                     : undefined
                 }
+                ref={
+                  highlight && id === highlight
+                    ? (el) => el?.scrollIntoView({ block: "center" })
+                    : undefined
+                }
                 className={clsx(
                   "border-b border-border/60 transition-colors",
-                  isSelected ? "bg-accent-soft" : "hover:bg-surface-2",
+                  highlight && id === highlight
+                    ? "bg-warn-soft outline outline-2 -outline-offset-2 outline-warn"
+                    : isSelected ? "bg-accent-soft" : "hover:bg-surface-2",
                   onRowClick && "cursor-pointer",
                 )}
               >

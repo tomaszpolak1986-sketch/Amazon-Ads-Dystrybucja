@@ -14,7 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ProductsTab } from "@/components/ProductsTab";
 import { AddNegatives } from "@/components/AddNegatives";
@@ -63,7 +63,14 @@ export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
   const params = useRangeParams();
   const { currency, revision, profileId, bump } = useFilters();
-  const [tab, setTab] = useState<Tab>("adgroups");
+  // Link z innego ekranu (np. Sugestie): ?tab=products&pokaz=<id> otwiera
+  // od razu wlasciwa zakladke i podswietla wskazany wiersz.
+  const searchParams = useSearchParams();
+  const tabZLinku = searchParams.get("tab") as Tab | null;
+  const pokaz = searchParams.get("pokaz");
+  const [tab, setTab] = useState<Tab>(
+    tabZLinku && TABS.some((t) => t.key === tabZLinku) ? tabZLinku : "adgroups",
+  );
   // Modyfikatory placementow zmienione recznie, jeszcze niewyslane
   const [modDrafts, setModDrafts] = useState<Map<string, number>>(new Map());
   // Recznie zmienione stawki keywordow i targetow tej kampanii
@@ -723,6 +730,7 @@ export default function CampaignDetailPage() {
         ) : tab === "products" ? (
           <ProductsTab
             rows={productAds.data ?? []}
+            highlight={tab === tabZLinku ? pokaz : null}
             columns={productColumns}
             grupy={adGroups.data ?? []}
             selected={selectedAds}
@@ -742,6 +750,7 @@ export default function CampaignDetailPage() {
               data={targets.data ?? []}
               columns={targetColumns}
               getRowId={(r) => r.target_id}
+              highlight={tab === tabZLinku ? pokaz : null}
               initialSort={[{ id: "cost", desc: true }]}
               selected={selectedTargets}
               onSelectedChange={setSelectedTargets}
@@ -766,6 +775,14 @@ export default function CampaignDetailPage() {
             selected={selectedTerms}
             onSelectedChange={setSelectedTerms}
             getRowId={(r) => `${r.target_id}|${r.search_term}`}
+            highlight={(() => {
+              // Fraza z sugestii nie zna targetu - szukamy jej po tresci.
+              if (tab !== tabZLinku || !pokaz) return null;
+              const r = (terms.data ?? []).find(
+                (t: any) => (t.search_term ?? "").toLowerCase() === pokaz.toLowerCase(),
+              );
+              return r ? `${r.target_id}|${r.search_term}` : null;
+            })()}
             initialSort={[{ id: "cost", desc: true }]}
             emptyLabel="Brak fraz w tym okresie"
             maxHeight="calc(100vh - 32rem)"
@@ -775,6 +792,7 @@ export default function CampaignDetailPage() {
             data={placements.data ?? []}
             columns={placementColumns}
             getRowId={(r) => r.placement}
+            highlight={tab === tabZLinku ? pokaz : null}
             initialSort={[{ id: "cost", desc: true }]}
             emptyLabel="Brak danych o placementach"
             maxHeight="calc(100vh - 32rem)"
